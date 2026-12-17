@@ -62,6 +62,38 @@ test('Cookies signed', async t => {
   await runCookieOpts(t, load)
 })
 
+test('Cookies - tokens from several generateCsrf calls in one request are all valid', async t => {
+  for (const signed of [false, true]) {
+    await t.test(`signed: ${signed}`, async t => {
+      const fastify = Fastify()
+      await fastify.register(fastifyCookie, { secret: 'supersecret' })
+      await fastify.register(fastifyCsrf, { cookieOpts: { path: '/', signed } })
+
+      fastify.get('/', async (_req, reply) => {
+        return { first: reply.generateCsrf(), second: reply.generateCsrf() }
+      })
+
+      fastify.post('/', { onRequest: fastify.csrfProtection }, async () => 'ok')
+
+      const response = await fastify.inject({ method: 'GET', path: '/' })
+      const { first, second } = response.json()
+
+      t.assert.strictEqual(response.cookies.length, 1)
+      const cookie = response.cookies[0]
+
+      for (const token of [first, second]) {
+        const res = await fastify.inject({
+          method: 'POST',
+          path: '/',
+          headers: { 'csrf-token': token },
+          cookies: { [cookie.name]: cookie.value }
+        })
+        t.assert.strictEqual(res.statusCode, 200)
+      }
+    })
+  }
+})
+
 test('Fastify Session', async t => {
   async function load () {
     const fastify = Fastify()

@@ -8,6 +8,8 @@ const createError = require('@fastify/error')
 const MissingCSRFSecretError = createError('FST_CSRF_MISSING_SECRET', 'Missing csrf secret', 403)
 const InvalidCSRFTokenError = createError('FST_CSRF_INVALID_TOKEN', 'Invalid csrf token', 403)
 
+const kCsrfSecret = Symbol('fastify.csrf.secret')
+
 const defaultOptions = {
   cookieKey: '_csrf',
   cookieOpts: { path: '/', sameSite: true, httpOnly: true },
@@ -59,6 +61,7 @@ async function fastifyCsrfProtection (fastify, opts) {
   } else if (sessionPlugin === '@fastify/session') {
     fastify.decorateReply('generateCsrf', generateCsrfSession)
   } else {
+    fastify.decorateRequest(kCsrfSecret, null)
     fastify.decorateReply('generateCsrf', generateCsrfCookie)
   }
 
@@ -79,12 +82,15 @@ async function fastifyCsrfProtection (fastify, opts) {
   }
 
   function generateCsrfCookie (opts) {
-    let secret = isCookieSigned
+    // reuse a secret created earlier in this request, as the cookie
+    // holding it has not been sent to the client yet
+    let secret = this.request[kCsrfSecret] || (isCookieSigned
       ? this.unsignCookie(this.request.cookies[cookieKey] || '').value
-      : this.request.cookies[cookieKey]
+      : this.request.cookies[cookieKey])
     const userInfo = opts ? opts.userInfo : undefined
     if (!secret) {
       secret = tokens.secretSync()
+      this.request[kCsrfSecret] = secret
       this.setCookie(cookieKey, secret, Object.assign({}, cookieOpts, opts))
     }
     return tokens.create(secret, userInfo)
